@@ -1,0 +1,664 @@
+openapi: 3.0.3
+info:
+    title: Outlook Mail Manage Open API
+    version: 1.0.0
+    description: |
+        管理 Outlook / Hotmail 邮箱账号及其注册平台的公开 API。
+
+        - 所有接口使用 `Authorization: Bearer <API Key>` 鉴权，API Key 在管理后台「API Keys」页面创建（仅展示一次）。
+        - 时间字段统一为 epoch 毫秒。
+        - 错误响应统一为 `{ "error": string, "message": string }`。
+servers:
+    - url: /api/v1
+      description: 当前部署（相对路径）
+security:
+    - bearerAuth: []
+tags:
+    - name: Emails
+      description: 邮箱账号
+    - name: Platforms
+      description: 平台
+
+paths:
+    /emails:
+        get:
+            tags: [Emails]
+            operationId: listEmails
+            summary: 分页查询邮箱列表
+            description: 按 `emailId` 升序；`search` 对 `email` 字段做模糊匹配（LIKE %search%）。
+            parameters:
+                - $ref: '#/components/parameters/Page'
+                - $ref: '#/components/parameters/PageSize'
+                - $ref: '#/components/parameters/Search'
+                - name: unboundPlatformId
+                  in: query
+                  schema: { type: integer, minimum: 1 }
+                  description: |
+                      仅返回未绑定该平台的邮箱（`platformConfig[platformId]` 不为 1，key 缺失也视为未绑定）。
+                      可与 `search`、分页组合使用；`total` 为过滤后的总数。
+            responses:
+                '200':
+                    description: 成功
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/EmailList'
+                '400':
+                    $ref: '#/components/responses/BadRequest'
+                '401':
+                    $ref: '#/components/responses/Unauthorized'
+        post:
+            tags: [Emails]
+            operationId: createEmail
+            summary: 创建邮箱
+            description: |
+                `platformConfig` 会与系统内所有已存在平台合并：未指定的平台默认为 0，未知的平台 ID 会被忽略。
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/EmailCreate'
+            responses:
+                '201':
+                    description: 创建成功
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/EmailResponse'
+                '400':
+                    $ref: '#/components/responses/BadRequest'
+                '401':
+                    $ref: '#/components/responses/Unauthorized'
+                '409':
+                    $ref: '#/components/responses/Conflict'
+                '422':
+                    $ref: '#/components/responses/ValidationError'
+
+    /emails/{emailId}:
+        parameters:
+            - $ref: '#/components/parameters/EmailId'
+        get:
+            tags: [Emails]
+            operationId: getEmail
+            summary: 获取单个邮箱
+            responses:
+                '200':
+                    description: 成功
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/EmailResponse'
+                '400':
+                    $ref: '#/components/responses/BadRequest'
+                '401':
+                    $ref: '#/components/responses/Unauthorized'
+                '404':
+                    $ref: '#/components/responses/NotFound'
+        patch:
+            tags: [Emails]
+            operationId: updateEmail
+            summary: 部分更新邮箱
+            description: |
+                仅更新请求体中出现的字段；可空字段传 `null` 表示清空。
+                传入 `platformConfig` 时会按全部已知平台重建完整配置（未列出的平台重置为 0）。
+                请求体中的 `emailId` 会被路径参数覆盖。
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/EmailUpdate'
+            responses:
+                '200':
+                    description: 更新成功
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/EmailResponse'
+                '400':
+                    $ref: '#/components/responses/BadRequest'
+                '401':
+                    $ref: '#/components/responses/Unauthorized'
+                '404':
+                    $ref: '#/components/responses/NotFound'
+                '409':
+                    $ref: '#/components/responses/Conflict'
+                '422':
+                    $ref: '#/components/responses/ValidationError'
+        delete:
+            tags: [Emails]
+            operationId: deleteEmail
+            summary: 删除邮箱
+            responses:
+                '200':
+                    $ref: '#/components/responses/Deleted'
+                '400':
+                    $ref: '#/components/responses/BadRequest'
+                '401':
+                    $ref: '#/components/responses/Unauthorized'
+                '404':
+                    $ref: '#/components/responses/NotFound'
+
+    /emails/{emailId}/check:
+        parameters:
+            - $ref: '#/components/parameters/EmailId'
+        post:
+            tags: [Emails]
+            operationId: checkEmailToken
+            summary: 检查 accessToken 是否有效
+            description: |
+                通过外部 OAuth 服务的 `/check_token` 校验该邮箱已存储的 `accessToken`。只读：不会刷新，也不会修改数据。
+                无需请求体。
+            responses:
+                '200':
+                    description: 检查完成（`valid=false` 表示 token 无效或已过期）
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [data]
+                                properties:
+                                    data:
+                                        type: object
+                                        required: [valid]
+                                        properties:
+                                            valid: { type: boolean }
+                '400':
+                    $ref: '#/components/responses/BadRequest'
+                '401':
+                    $ref: '#/components/responses/Unauthorized'
+                '404':
+                    $ref: '#/components/responses/NotFound'
+                '422':
+                    description: 该邮箱没有 `accessToken`
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '502':
+                    $ref: '#/components/responses/BadGateway'
+
+    /emails/{emailId}/refresh:
+        parameters:
+            - $ref: '#/components/parameters/EmailId'
+        post:
+            tags: [Emails]
+            operationId: refreshEmailToken
+            summary: 刷新 token
+            description: |
+                通过外部 OAuth 服务的 `/refresh_token`，用已存储的 `refreshToken` + `clientId` 换取新 token，
+                并写入数据库：新的 `accessToken`、`expireAt`，以及轮换后的新 `refreshToken`（旧值随即失效）。
+                无需请求体。
+            responses:
+                '200':
+                    description: 刷新成功，返回更新后的邮箱
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/EmailResponse'
+                '400':
+                    $ref: '#/components/responses/BadRequest'
+                '401':
+                    $ref: '#/components/responses/Unauthorized'
+                '404':
+                    $ref: '#/components/responses/NotFound'
+                '422':
+                    description: 缺少 `refreshToken` 或 `clientId`
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '502':
+                    $ref: '#/components/responses/BadGateway'
+
+    /emails/{emailId}/mails:
+        parameters:
+            - $ref: '#/components/parameters/EmailId'
+        get:
+            tags: [Emails]
+            operationId: listMails
+            summary: 获取收件箱邮件列表
+            description: |
+                通过外部 OAuth 服务的 `/get_mails`，用已存储的 `accessToken` 读取收件箱最新 50 封邮件，按 `receivedDateTime` 倒序。
+                只读；token 过期时先调用 `POST /emails/{emailId}/refresh`。
+            responses:
+                '200':
+                    description: 成功
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [data]
+                                properties:
+                                    data:
+                                        type: array
+                                        items: { $ref: '#/components/schemas/MailSummary' }
+                '400':
+                    $ref: '#/components/responses/BadRequest'
+                '401':
+                    $ref: '#/components/responses/Unauthorized'
+                '404':
+                    $ref: '#/components/responses/NotFound'
+                '422':
+                    description: 该邮箱没有 `accessToken`，或 `accessToken` 已失效
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '502':
+                    $ref: '#/components/responses/BadGateway'
+
+    /emails/{emailId}/mails/{messageId}:
+        parameters:
+            - $ref: '#/components/parameters/EmailId'
+            - name: messageId
+              in: path
+              required: true
+              schema: { type: string, maxLength: 256 }
+              description: 邮件 ID，取自 `GET /emails/{emailId}/mails` 返回的 `id`（Graph message id）。
+        get:
+            tags: [Emails]
+            operationId: getMail
+            summary: 获取单封邮件详情
+            description: |
+                通过外部 OAuth 服务的 `/get_mail_detail` 读取单封邮件，含正文 `body`
+                （`contentType` 为 `html` 或 `text`）。只读。
+            responses:
+                '200':
+                    description: 成功
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [data]
+                                properties:
+                                    data: { $ref: '#/components/schemas/MailDetail' }
+                '400':
+                    $ref: '#/components/responses/BadRequest'
+                '401':
+                    $ref: '#/components/responses/Unauthorized'
+                '404':
+                    description: 邮箱或邮件不存在（邮件可能已被删除）
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '422':
+                    description: 该邮箱没有 `accessToken`，或 `accessToken` 已失效
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/Error' }
+                '502':
+                    $ref: '#/components/responses/BadGateway'
+
+    /platforms:
+        get:
+            tags: [Platforms]
+            operationId: listPlatforms
+            summary: 分页查询平台列表
+            description: 按 `platformId` 升序；`search` 对 `platformName` 做模糊匹配。
+            parameters:
+                - $ref: '#/components/parameters/Page'
+                - $ref: '#/components/parameters/PageSize'
+                - $ref: '#/components/parameters/Search'
+            responses:
+                '200':
+                    description: 成功
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlatformList'
+                '401':
+                    $ref: '#/components/responses/Unauthorized'
+        post:
+            tags: [Platforms]
+            operationId: createPlatform
+            summary: 创建平台
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlatformInput'
+            responses:
+                '201':
+                    description: 创建成功
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlatformResponse'
+                '400':
+                    $ref: '#/components/responses/BadRequest'
+                '401':
+                    $ref: '#/components/responses/Unauthorized'
+                '409':
+                    $ref: '#/components/responses/Conflict'
+                '422':
+                    $ref: '#/components/responses/ValidationError'
+
+    /platforms/{platformId}:
+        parameters:
+            - $ref: '#/components/parameters/PlatformId'
+        get:
+            tags: [Platforms]
+            operationId: getPlatform
+            summary: 获取单个平台
+            responses:
+                '200':
+                    description: 成功
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlatformResponse'
+                '400':
+                    $ref: '#/components/responses/BadRequest'
+                '401':
+                    $ref: '#/components/responses/Unauthorized'
+                '404':
+                    $ref: '#/components/responses/NotFound'
+        patch:
+            tags: [Platforms]
+            operationId: updatePlatform
+            summary: 更新平台名称
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlatformInput'
+            responses:
+                '200':
+                    description: 更新成功
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlatformResponse'
+                '400':
+                    $ref: '#/components/responses/BadRequest'
+                '401':
+                    $ref: '#/components/responses/Unauthorized'
+                '404':
+                    $ref: '#/components/responses/NotFound'
+                '409':
+                    $ref: '#/components/responses/Conflict'
+                '422':
+                    $ref: '#/components/responses/ValidationError'
+        delete:
+            tags: [Platforms]
+            operationId: deletePlatform
+            summary: 删除平台
+            responses:
+                '200':
+                    $ref: '#/components/responses/Deleted'
+                '400':
+                    $ref: '#/components/responses/BadRequest'
+                '401':
+                    $ref: '#/components/responses/Unauthorized'
+                '404':
+                    $ref: '#/components/responses/NotFound'
+
+components:
+    securitySchemes:
+        bearerAuth:
+            type: http
+            scheme: bearer
+            description: 管理后台创建的 API Key；key 需处于启用状态。
+
+    parameters:
+        Page:
+            name: page
+            in: query
+            schema: { type: integer, minimum: 1, default: 1 }
+            description: 页码，从 1 开始；非法值回退为 1。
+        PageSize:
+            name: pageSize
+            in: query
+            schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
+            description: 每页条数，超出范围会被截断到 1~100。
+        Search:
+            name: search
+            in: query
+            schema: { type: string }
+            description: 模糊搜索关键字（首尾空白会被去除）。
+        EmailId:
+            name: emailId
+            in: path
+            required: true
+            schema: { type: integer, minimum: 1 }
+        PlatformId:
+            name: platformId
+            in: path
+            required: true
+            schema: { type: integer, minimum: 1 }
+
+    responses:
+        BadRequest:
+            description: 请求体不是合法 JSON，或路径 ID 非法
+            content:
+                application/json:
+                    schema: { $ref: '#/components/schemas/Error' }
+                    example: { error: Bad Request, message: Invalid JSON body. }
+        Unauthorized:
+            description: 缺失 / 无效 / 已禁用的 Bearer token
+            content:
+                application/json:
+                    schema: { $ref: '#/components/schemas/Error' }
+                    example: { error: Unauthorized, message: A valid Bearer token is required. }
+        NotFound:
+            description: 资源不存在
+            content:
+                application/json:
+                    schema: { $ref: '#/components/schemas/Error' }
+                    example: { error: Not Found, message: Email not found. }
+        Conflict:
+            description: 唯一性冲突（邮箱地址或平台名称已存在）
+            content:
+                application/json:
+                    schema: { $ref: '#/components/schemas/Error' }
+                    example: { error: Conflict, message: An email with this address already exists. }
+        ValidationError:
+            description: 参数校验失败，`message` 为以 `; ` 拼接的错误列表
+            content:
+                application/json:
+                    schema: { $ref: '#/components/schemas/Error' }
+                    example: { error: Validation Error, message: Invalid email address }
+        BadGateway:
+            description: OAuth 服务不可达，或微软拒绝（如 refresh_token 已失效），`message` 含原因
+            content:
+                application/json:
+                    schema: { $ref: '#/components/schemas/Error' }
+                    example: { error: Bad Gateway, message: '刷新失败（400）：invalid_grant' }
+        Deleted:
+            description: 删除成功
+            content:
+                application/json:
+                    schema:
+                        type: object
+                        required: [data]
+                        properties:
+                            data:
+                                type: object
+                                required: [ok]
+                                properties:
+                                    ok: { type: boolean, example: true }
+
+    schemas:
+        Error:
+            type: object
+            required: [error]
+            properties:
+                error: { type: string }
+                message: { type: string }
+
+        PlatformConfig:
+            type: object
+            description: 平台 ID（字符串）到注册标记的映射，1 = 已注册，0 = 未注册。
+            additionalProperties:
+                type: integer
+                enum: [0, 1]
+            example: { '1': 1, '2': 0 }
+
+        Email:
+            type: object
+            required:
+                [
+                    emailId,
+                    email,
+                    password,
+                    clientId,
+                    secondaryEmail,
+                    refreshToken,
+                    accessToken,
+                    expireAt,
+                    platformConfig,
+                    createDate,
+                    updateDate
+                ]
+            properties:
+                emailId: { type: integer }
+                email: { type: string }
+                password: { type: string, nullable: true }
+                clientId: { type: string, nullable: true }
+                secondaryEmail: { type: string, nullable: true }
+                refreshToken: { type: string, nullable: true }
+                accessToken: { type: string, nullable: true }
+                expireAt:
+                    type: integer
+                    format: int64
+                    nullable: true
+                    description: accessToken 过期时间（epoch 毫秒）
+                platformConfig: { $ref: '#/components/schemas/PlatformConfig' }
+                createDate: { type: integer, format: int64 }
+                updateDate: { type: integer, format: int64 }
+
+        EmailCreate:
+            type: object
+            required: [email]
+            properties:
+                email:
+                    type: string
+                    minLength: 1
+                    maxLength: 254
+                    description: 邮箱地址（去除首尾空白后需匹配 `x@y.z`），全局唯一
+                password: { type: string, maxLength: 1024, nullable: true }
+                clientId: { type: string, nullable: true }
+                secondaryEmail: { type: string, maxLength: 254, nullable: true }
+                refreshToken: { type: string, nullable: true }
+                accessToken: { type: string, nullable: true }
+                expireAt:
+                    type: integer
+                    nullable: true
+                    description: epoch 毫秒
+                platformConfig: { $ref: '#/components/schemas/PlatformConfig' }
+
+        EmailUpdate:
+            type: object
+            description: 与 EmailCreate 字段相同，但全部可选。
+            properties:
+                email:
+                    type: string
+                    minLength: 1
+                    maxLength: 254
+                password: { type: string, maxLength: 1024, nullable: true }
+                clientId: { type: string, nullable: true }
+                secondaryEmail: { type: string, maxLength: 254, nullable: true }
+                refreshToken: { type: string, nullable: true }
+                accessToken: { type: string, nullable: true }
+                expireAt: { type: integer, nullable: true }
+                platformConfig: { $ref: '#/components/schemas/PlatformConfig' }
+
+        EmailResponse:
+            type: object
+            required: [data]
+            properties:
+                data: { $ref: '#/components/schemas/Email' }
+
+        EmailList:
+            allOf:
+                - $ref: '#/components/schemas/Pagination'
+                - type: object
+                  required: [data]
+                  properties:
+                      data:
+                          type: array
+                          items: { $ref: '#/components/schemas/Email' }
+
+        Platform:
+            type: object
+            required: [platformId, platformName, bindCount, createDate, updateDate]
+            properties:
+                platformId: { type: integer }
+                platformName: { type: string }
+                bindCount:
+                    type: integer
+                    description: 已注册到该平台的邮箱数量（邮箱增删改时自动重算）
+                createDate: { type: integer, format: int64 }
+                updateDate: { type: integer, format: int64 }
+
+        PlatformInput:
+            type: object
+            required: [platformName]
+            properties:
+                platformName:
+                    type: string
+                    minLength: 1
+                    maxLength: 64
+                    description: 平台名称（去除首尾空白后），全局唯一
+
+        PlatformResponse:
+            type: object
+            required: [data]
+            properties:
+                data: { $ref: '#/components/schemas/Platform' }
+
+        PlatformList:
+            allOf:
+                - $ref: '#/components/schemas/Pagination'
+                - type: object
+                  required: [data]
+                  properties:
+                      data:
+                          type: array
+                          items: { $ref: '#/components/schemas/Platform' }
+
+        MailAddress:
+            type: object
+            properties:
+                emailAddress:
+                    type: object
+                    properties:
+                        name: { type: string }
+                        address: { type: string }
+
+        MailSummary:
+            type: object
+            description: 邮件摘要（Graph message 的节选字段）
+            properties:
+                id: { type: string, description: Graph message id }
+                subject: { type: string, nullable: true }
+                from: { $ref: '#/components/schemas/MailAddress' }
+                receivedDateTime: { type: string, format: date-time, description: ISO 8601（UTC） }
+                bodyPreview: { type: string }
+                isRead: { type: boolean }
+
+        MailDetail:
+            allOf:
+                - $ref: '#/components/schemas/MailSummary'
+                - type: object
+                  properties:
+                      toRecipients:
+                          type: array
+                          items: { $ref: '#/components/schemas/MailAddress' }
+                      hasAttachments: { type: boolean }
+                      importance: { type: string, enum: [low, normal, high] }
+                      body:
+                          type: object
+                          properties:
+                              contentType: { type: string, enum: [html, text] }
+                              content: { type: string }
+
+        Pagination:
+            type: object
+            required: [page, pageSize, total, totalPages]
+            properties:
+                page: { type: integer }
+                pageSize: { type: integer }
+                total: { type: integer }
+                totalPages: { type: integer, minimum: 1 }

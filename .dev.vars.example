@@ -1,0 +1,20 @@
+# Copy to `.dev.vars` and fill in real values for local worker dev.
+# In production set these as Worker secrets: `wrangler secret put <KEY>`
+
+# --- Turso / libsql ---
+TURSO_URL=libsql://your-db.turso.io
+TURSO_AUTH_TOKEN=your-turso-auth-token
+
+# --- Better Auth ---
+BETTER_AUTH_URL=http://localhost:3000
+BETTER_AUTH_SECRET=generate-with: pnpm dlx @better-auth/cli secret
+
+# --- Admin login (the only account that can sign in) ---
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD=change-me
+ADMIN_EMAIL=admin@example.com
+
+# --- Outlook token check (external OAuth service, see oauth.openapi.yaml) ---
+OAUTH_API_URL=http://localhost:5000
+# Origin of the OAuth app's registered SPA redirect URI, sent as `origin` on /refresh_token (needed for SPA client_ids, AADSTS90023).
+OAUTH_ORIGIN=http://localhost:3000
